@@ -152,7 +152,11 @@ function h(tag, props, ...kids){ const e = document.createElement(tag); if (prop
 let toastT; function toast(t, bad){ const el = $('toast'); el.textContent = t; el.classList.remove('hidden'); el.style.color = bad ? '#ff8a8a' : '#fff'; clearTimeout(toastT); toastT = setTimeout(() => el.classList.add('hidden'), 3500); }
 function openSheet(build){ const sh = $('sheet'); sh.innerHTML = ''; build(sh); $('veil').classList.remove('hidden'); }
 function closeSheet(){ $('veil').classList.add('hidden'); $('veil').classList.remove('clear'); $('sheet').innerHTML = ''; const s = document.getElementById('bSafe'); if (s) s.classList.remove('guide'); }
-$('veil').addEventListener('click', e => { if (e.target.id === 'veil') closeSheet(); });
+// Close only on a real click on the dark background: the press has to START outside the box too.
+// Selecting text and letting go outside the box no longer closes it.
+let veilDown = false;
+$('veil').addEventListener('pointerdown', e => { veilDown = e.target.id === 'veil'; });
+$('veil').addEventListener('click', e => { if (e.target.id === 'veil' && veilDown) closeSheet(); veilDown = false; });
 function confirmSheet(title, text, okLabel, onOk){ openSheet(sh => { sh.append(h('h2',{textContent:title}), h('p',{className:'muted',textContent:text}), h('div',{className:'row'}, h('button',{className:'red',textContent:okLabel,on:{click:()=>{closeSheet(); onOk();}}}), h('button',{textContent:'Cancel',on:{click:closeSheet}}))); }); }
 const linesOf = t => String(t||'').split('\n').map(x => x.trim()).filter(Boolean);
 async function resizeImage(file){
