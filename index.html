@@ -67,6 +67,13 @@ h2{font-size:17px;margin:20px 0 8px}
 #bHead{position:absolute;left:0;right:0;display:flex;align-items:center;justify-content:center;gap:2%;padding:0 2%}
 #bTitle{font-family:Anton,Impact,sans-serif;letter-spacing:.02em;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-shadow:0 2px 0 rgba(0,0,0,.4)}
 #bLeft{font-family:Anton,Impact,sans-serif;background:#ffd34d;color:#2a1a00;border-radius:999px;padding:.15em .7em;white-space:nowrap}
+#bBg{position:absolute;inset:-60px;background-size:cover;background-position:center;display:none;pointer-events:none}
+#bDim{position:absolute;inset:0;background:#000;opacity:0;display:none;pointer-events:none}
+#board.custombg{background:#000}
+.bgprev{position:relative;width:100%;aspect-ratio:16/9;border-radius:10px;overflow:hidden;border:1px solid rgba(255,255,255,.2);margin:6px 0}
+.bgprev .pimg{position:absolute;inset:-10px;background-size:cover;background-position:center}
+.bgprev .pdim{position:absolute;inset:0;background:#000}
+.bgprev .plabel{position:absolute;left:8px;bottom:6px;font-size:12px;background:rgba(0,0,0,.6);padding:2px 8px;border-radius:999px}
 #bSafe{position:absolute;inset:0}
 #bSafe.guide{outline:3px dashed #ffd34d;outline-offset:0}
 .veil.clear{background:transparent;align-items:flex-start;padding-top:70px;pointer-events:none}
@@ -105,6 +112,7 @@ h2{font-size:17px;margin:20px 0 8px}
 <body class="sky">
 
 <div id="board" class="hidden">
+  <div id="bBg"></div><div id="bDim"></div>
   <div id="bHot"></div>
   <div id="bCtl">
     <a class="btn" href="#/">← Breaks</a>
@@ -291,9 +299,32 @@ function edgesSheet(){
   });
   $('veil').classList.add('clear'); $('bSafe').classList.add('guide');
 }
+/* per-break background: default starfield, or an uploaded image with blur + darken */
+const BGIMG = {};   // image id -> data url
+async function bgImage(id){ if (!id) return ''; if (BGIMG[id] !== undefined) return BGIMG[id]; try { const got = await store.getImages([id]); BGIMG[id] = got[id] || ''; } catch(e){ BGIMG[id] = ''; } return BGIMG[id]; }
+function currentBg(){ const b = IX && LIVE && IX.breaks[LIVE.breakId]; return (b ? b.bg : LIVE && LIVE.bg) || null; }
+let bgShown = '';
+async function applyBg(){
+  const bg = currentBg(), board = $('board'), el = $('bBg'), dim = $('bDim');
+  if (!bg || !bg.img){ el.style.display = dim.style.display = 'none'; board.classList.remove('custombg'); bgShown = ''; return; }
+  const url = await bgImage(bg.img); if (!url){ el.style.display = dim.style.display = 'none'; board.classList.remove('custombg'); return; }
+  if (bgShown !== bg.img){ el.style.backgroundImage = `url("${url}")`; bgShown = bg.img; }
+  el.style.filter = `blur(${bg.blur || 0}px)`; el.style.display = 'block';
+  dim.style.opacity = (bg.dim || 0) / 100; dim.style.display = 'block'; board.classList.add('custombg');
+}
+async function resizeBg(file){
+  const bmp = await createImageBitmap(file);
+  for (const [max, q] of [[1920, 0.72], [1600, 0.62], [1280, 0.55]]){
+    const sc = Math.min(1, max / Math.max(bmp.width, bmp.height));
+    const c = document.createElement('canvas'); c.width = Math.round(bmp.width*sc); c.height = Math.round(bmp.height*sc);
+    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+    const url = c.toDataURL('image/jpeg', q); if (url.length < 850000) return url;
+  }
+  throw new Error('too big');
+}
 function startBreak(id){
   const b = IX.breaks[id]; if (!b) return;
-  LIVE = {breakId: id, title: b.title, spotIds: (b.spotIds || []).slice(), prices: (b.prices || []).slice(), grid: b.grid || '', pricesAt: b.pricesAt || 'bottom', pricesPerRow: b.pricesPerRow || '', soldToEnd: true, sold: {}};
+  LIVE = {breakId: id, title: b.title, spotIds: (b.spotIds || []).slice(), prices: (b.prices || []).slice(), grid: b.grid || '', pricesAt: b.pricesAt || 'bottom', pricesPerRow: b.pricesPerRow || '', bg: b.bg || null, soldToEnd: true, sold: {}};
   saveLive(); location.hash = '#/board';
 }
 function fillTile(el, sp, sold, cls){
@@ -319,7 +350,7 @@ function applyEdges(){
   s.style.top = (innerHeight * e.top / 100) + 'px'; s.style.bottom = (innerHeight * e.bottom / 100) + 'px';
 }
 function renderBoard(animate){
-  applyEdges();
+  applyEdges(); applyBg();
   const W = $('bSafe').clientWidth || innerWidth, H = $('bSafe').clientHeight || innerHeight, portrait = H > W;
   if (!LIVE || !LIVE.spotIds.length){ location.hash = '#/'; return; }
   const ids = LIVE.spotIds, n = ids.length, sold = LIVE.sold || {};
@@ -550,6 +581,26 @@ function breakSheet(b, prefillOnly){
     const prices = h('textarea', {value: b && b.prices ? b.prices.join('\n') : '', placeholder: 'Stash or Pass: 19\nSpin 2 Keep 1: 21', style: 'min-height:100px'});
     const pAt = pricesAtSelect(b && b.pricesAt); const pPer = perRowSelect(b && b.pricesPerRow);
     const grid = h('input', {type: 'text', value: (b && b.grid) || '', placeholder: 'Like 8x7 or 7x8'});
+    // background
+    let bgCur = b && b.bg && b.bg.img ? {...b.bg} : null, bgPending = null;
+    const prev = h('div', {className: 'bgprev'}), pimg = h('div', {className: 'pimg'}), pdim = h('div', {className: 'pdim'}), plabel = h('div', {className: 'plabel'});
+    prev.append(pimg, pdim, plabel);
+    const blurOut = h('span', {style: 'min-width:44px;text-align:right;font-weight:600'}), dimOut = h('span', {style: 'min-width:44px;text-align:right;font-weight:600'});
+    const blurR = h('input', {type: 'range', min: 0, max: 20, step: 1, value: bgCur ? bgCur.blur ?? 8 : 8, style: 'flex:1'});
+    const dimR = h('input', {type: 'range', min: 0, max: 80, step: 1, value: bgCur ? bgCur.dim ?? 35 : 35, style: 'flex:1'});
+    const bgControls = h('div', {}, h('label', {textContent: 'Blur'}), h('div', {style: 'display:flex;gap:10px;align-items:center'}, blurR, blurOut), h('label', {textContent: 'Darken (helps the spots stand out)'}), h('div', {style: 'display:flex;gap:10px;align-items:center'}, dimR, dimOut));
+    const bgMsg = h('div', {className: 'msg'});
+    const drawPrev = async () => {
+      blurOut.textContent = blurR.value + 'px'; dimOut.textContent = dimR.value + '%';
+      const url = bgPending || (bgCur ? await bgImage(bgCur.img) : '');
+      if (url){ prev.classList.remove('sky'); pimg.style.backgroundImage = `url("${url}")`; pimg.style.filter = `blur(${blurR.value * 0.15}px)`; pdim.style.opacity = dimR.value / 100; plabel.textContent = 'Your image'; bgControls.style.display = ''; }
+      else { prev.classList.add('sky'); pimg.style.backgroundImage = 'none'; pdim.style.opacity = 0; plabel.textContent = 'Default starfield'; bgControls.style.display = 'none'; }
+    };
+    blurR.addEventListener('input', drawPrev); dimR.addEventListener('input', drawPrev);
+    const bgUp = h('button', {textContent: 'Upload image', on: {click: () => { $('fileOne').onchange = async ev => { const f = ev.target.files[0]; ev.target.value = ''; if (!f) return; bgMsg.textContent = 'Loading…'; bgMsg.classList.remove('err'); try { bgPending = await resizeBg(f); bgMsg.textContent = ''; drawPrev(); } catch(e){ bgMsg.textContent = 'That image didn\'t load. Try a JPG or PNG.'; bgMsg.classList.add('err'); } }; $('fileOne').click(); }}});
+    const bgDef = h('button', {textContent: 'Use default starfield', on: {click: () => { bgPending = null; bgCur = null; drawPrev(); }}});
+    const bgSection = h('div', {}, h('label', {textContent: 'Background'}), prev, h('div', {className: 'row', style: 'margin-top:6px'}, bgUp, bgDef), bgControls, bgMsg);
+    drawPrev();
     const gnote = h('div', {className: 'muted'}); const upd = () => { gnote.textContent = gridNote(grid.value, linesOf(spots.value).length); };
     grid.addEventListener('input', upd); spots.addEventListener('input', upd); upd();
     const msg = h('div', {className: 'msg'});
@@ -561,7 +612,7 @@ function breakSheet(b, prefillOnly){
       h('label', {textContent: 'Spin options / prices, one per line'}), prices,
       h('label', {textContent: 'Where the spin options show'}), pAt,
       h('label', {textContent: 'Spin options per row (top and bottom)'}), pPer,
-      h('label', {textContent: 'Grid: across × down (blank = automatic)'}), grid, gnote, msg);
+      h('label', {textContent: 'Grid: across × down (blank = automatic)'}), grid, gnote, bgSection, msg);
     const save = h('button', {className: 'gold', textContent: 'Save break'});
     save.onclick = async () => {
       const F = fr.value.trim(), P = pr.value.trim(), S = st.value.trim(); const names = linesOf(spots.value);
@@ -576,7 +627,10 @@ function breakSheet(b, prefillOnly){
       try {
         for (let i = 0; i < names.length; i++) if (!IX.spots[ids[i]]) await store.putSpot(ids[i], {name: names[i], group: F, v: 0});
         const id = isNew ? slug(F + '-' + P + '-' + S) + '-' + Date.now().toString(36) : b.id;
-        await store.putBreak(id, {title, franchise: F, product: P, style: S, spotIds: ids, prices: linesOf(prices.value).slice(0, 8), grid: grid.value.trim(), pricesAt: pAt.value, pricesPerRow: pPer.value, updatedAt: Date.now()});
+        let bg = null;
+        if (bgPending){ const imgId = 'bg-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); msg.textContent = 'Uploading background…'; await store.putImage(imgId, bgPending); BGIMG[imgId] = bgPending; bg = {img: imgId, blur: +blurR.value, dim: +dimR.value}; }
+        else if (bgCur) bg = {img: bgCur.img, blur: +blurR.value, dim: +dimR.value};
+        await store.putBreak(id, {title, franchise: F, product: P, style: S, spotIds: ids, prices: linesOf(prices.value).slice(0, 8), grid: grid.value.trim(), pricesAt: pAt.value, pricesPerRow: pPer.value, bg, updatedAt: Date.now()});
         closeSheet(); toast('Saved for the team in ' + [F, P || NOSET].join(' › '));
         location.hash = '#/f/' + enc(F) + '/' + enc(P || NOSET);
       } catch(e){ save.disabled = false; msg.textContent = 'Couldn\'t save. Check your internet and try again.'; msg.classList.add('err'); }
@@ -660,7 +714,9 @@ async function downloadBackup(){
   toast('Preparing backup…');
   const ids = Object.keys(IX.spots); let imgs = {};
   try { imgs = await store.getImages(ids.filter(id => IX.spots[id].v)); } catch(e){}
-  const out = {format: 'breakboard-library', version: 2, exportedAt: Date.now(), spots: {}, breaks: IX.breaks};
+  const out = {format: 'breakboard-library', version: 2, exportedAt: Date.now(), spots: {}, breaks: IX.breaks, backgrounds: {}};
+  const bgIds = [...new Set(Object.values(IX.breaks).map(b => b.bg && b.bg.img).filter(Boolean))];
+  try { Object.assign(out.backgrounds, await store.getImages(bgIds)); } catch(e){}
   ids.forEach(id => out.spots[id] = {name: IX.spots[id].name, group: IX.spots[id].group || '', img: imgs[id] || ''});
   const a = h('a', {href: URL.createObjectURL(new Blob([JSON.stringify(out)], {type: 'application/json'})), download: 'breakboard-backup-' + new Date().toISOString().slice(0, 10) + '.json'});
   document.body.append(a); a.click(); a.remove();
@@ -678,9 +734,11 @@ function importFile(){
         if (s.img){ await store.putImage(id, s.img); IMG[id] = {v: Date.now(), img: s.img}; }
         await store.putSpot(id, {name: s.name, group: s.group || (cur && cur.group) || '', v: s.img ? IMG[id].v : (cur ? cur.v || 0 : 0)});
       }
+      const bgs = Object.entries(j.backgrounds || {}); i = 0;
+      for (const [bid, img] of bgs){ i++; say(`Backgrounds ${i} of ${bgs.length}…`); if (img){ await store.putImage(bid, img); BGIMG[bid] = img; } }
       const bids = Object.keys(j.breaks); i = 0;
       for (const id of bids){ i++; const b = j.breaks[id]; say(`Breaks ${i} of ${bids.length}…`);
-        await store.putBreak(id, {title: b.title, franchise: b.franchise || b.group || 'Other', product: b.product || '', style: b.style || b.title, spotIds: b.spotIds || [], prices: b.prices || [], grid: b.grid || '', pricesAt: b.pricesAt || 'bottom', pricesPerRow: b.pricesPerRow || '', updatedAt: Date.now()});
+        await store.putBreak(id, {title: b.title, franchise: b.franchise || b.group || 'Other', product: b.product || '', style: b.style || b.title, spotIds: b.spotIds || [], prices: b.prices || [], grid: b.grid || '', pricesAt: b.pricesAt || 'bottom', pricesPerRow: b.pricesPerRow || '', bg: b.bg || null, updatedAt: Date.now()});
       }
       closeSheet(); toast(`Added ${bids.length} breaks and ${sids.length} spots`);
     } catch(e){ say('Stopped partway — check your internet and try again. Anything already added is kept.'); }
