@@ -67,6 +67,10 @@ h2{font-size:17px;margin:20px 0 8px}
 #bHead{position:absolute;left:0;right:0;display:flex;align-items:center;justify-content:center;gap:2%;padding:0 2%}
 #bTitle{font-family:Anton,Impact,sans-serif;letter-spacing:.02em;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-shadow:0 2px 0 rgba(0,0,0,.4)}
 #bLeft{font-family:Anton,Impact,sans-serif;background:#ffd34d;color:#2a1a00;border-radius:999px;padding:.15em .7em;white-space:nowrap}
+#bSafe{position:absolute;inset:0}
+#bSafe.guide{outline:3px dashed #ffd34d;outline-offset:0}
+.veil.clear{background:transparent;align-items:flex-start;padding-top:70px;pointer-events:none}
+.veil.clear .sheet{pointer-events:auto;box-shadow:0 8px 30px rgba(0,0,0,.6)}
 #bGrid{position:absolute;display:flex;flex-wrap:wrap;justify-content:center;align-content:center}
 #bGrid .st{flex:0 0 auto;width:var(--tw);height:var(--th)}
 .st{position:relative;border-radius:10%/12%;overflow:hidden;background:linear-gradient(160deg,#2b3a8f,#151d52);border:2px solid rgba(255,255,255,.18);display:flex;align-items:flex-end;justify-content:center;cursor:pointer;user-select:none;-webkit-tap-highlight-color:transparent}
@@ -107,12 +111,15 @@ h2{font-size:17px;margin:20px 0 8px}
     <button id="bReset" class="red">Clear all SOLD</button>
     <button id="bSort">Sold spots move to the end: On</button>
     <button id="bEdit">Title, prices &amp; layout</button>
+    <button id="bEdges">Edges (Whatnot crop)</button>
     <span class="hint">Click a spot to mark it SOLD · click again to undo · move the mouse to the top edge to show this bar</span>
   </div>
+  <div id="bSafe">
   <div id="bHead"><div id="bTitle"></div><div id="bLeft"></div></div>
   <div id="bGrid"></div>
   <div id="bTopP" class="hidden"></div>
   <div id="bFoot"></div>
+  </div>
 </div>
 
 <div id="app" class="hidden">
@@ -144,7 +151,7 @@ const norm = s => String(s).toLowerCase().replace(/\.[a-z0-9]+$/,'').replace(/&/
 function h(tag, props, ...kids){ const e = document.createElement(tag); if (props) for (const [k,v] of Object.entries(props)){ if (k === 'on') for (const [ev,fn] of Object.entries(v)) e.addEventListener(ev, fn); else if (k === 'list' || !(k in e)) e.setAttribute(k, v); else e[k] = v; } kids.flat().forEach(k => k != null && e.append(k)); return e; }
 let toastT; function toast(t, bad){ const el = $('toast'); el.textContent = t; el.classList.remove('hidden'); el.style.color = bad ? '#ff8a8a' : '#fff'; clearTimeout(toastT); toastT = setTimeout(() => el.classList.add('hidden'), 3500); }
 function openSheet(build){ const sh = $('sheet'); sh.innerHTML = ''; build(sh); $('veil').classList.remove('hidden'); }
-function closeSheet(){ $('veil').classList.add('hidden'); $('sheet').innerHTML = ''; }
+function closeSheet(){ $('veil').classList.add('hidden'); $('veil').classList.remove('clear'); $('sheet').innerHTML = ''; const s = document.getElementById('bSafe'); if (s) s.classList.remove('guide'); }
 $('veil').addEventListener('click', e => { if (e.target.id === 'veil') closeSheet(); });
 function confirmSheet(title, text, okLabel, onOk){ openSheet(sh => { sh.append(h('h2',{textContent:title}), h('p',{className:'muted',textContent:text}), h('div',{className:'row'}, h('button',{className:'red',textContent:okLabel,on:{click:()=>{closeSheet(); onOk();}}}), h('button',{textContent:'Cancel',on:{click:closeSheet}}))); }); }
 const linesOf = t => String(t||'').split('\n').map(x => x.trim()).filter(Boolean);
@@ -260,6 +267,26 @@ function pricesAtSelect(val){ const s = h('select', {}); PRICE_SPOTS.forEach(([v
 /* grid: "8x7" = 8 columns × 7 rows. Blank = automatic. */
 function parseGrid(s){ const m = String(s || '').match(/^\s*(\d{1,2})\s*[x×*X]\s*(\d{1,2})\s*$/); if (!m) return null; const c = +m[1], r = +m[2]; return c >= 1 && r >= 1 && c <= 20 && r <= 20 ? {c, r} : null; }
 function gridNote(s, n){ const g = parseGrid(s); if (!g) return ''; const cap = g.c * g.r; return cap >= n ? `${g.c} across × ${g.r} down (${cap} spaces)` : `${g.c} × ${g.r} holds ${cap}, but this break has ${n} spots, so it will use ${Math.ceil(n / g.c)} rows.`; }
+/* edges: keeps the board inside what Whatnot mobile shows. Saved per computer. */
+const EDGE_DEFAULT = {side: 10, top: 0, bottom: 0};
+let EDGES = Object.assign({}, EDGE_DEFAULT, (await kvGet('edges')) || {});
+function edgesSheet(){
+  openSheet(sh => {
+    sh.append(h('h2', {textContent: 'Edges'}), h('p', {className: 'muted', textContent: 'Pulls the board in from the edges so Whatnot mobile doesn\'t crop it. The yellow dashed line shows where the board sits and disappears when you close this. Saved on this computer.'}));
+    const mk = (key, label, max) => {
+      const out = h('span', {textContent: EDGES[key] + '%', style: 'min-width:44px;text-align:right;font-weight:600'});
+      const r = h('input', {type: 'range', min: 0, max, step: 1, value: EDGES[key], style: 'flex:1'});
+      r.addEventListener('input', () => { EDGES[key] = +r.value; out.textContent = r.value + '%'; renderBoard(); });
+      return [h('label', {textContent: label}), h('div', {style: 'display:flex;gap:10px;align-items:center'}, r, out)];
+    };
+    sh.append(...mk('side', 'Left and right', 30), ...mk('top', 'Top', 25), ...mk('bottom', 'Bottom', 25));
+    sh.append(h('div', {className: 'row'},
+      h('button', {className: 'gold', textContent: 'Save', on: {click: () => { kvSet('edges', {...EDGES}); closeSheet(); toast('Edges saved on this computer'); }}}),
+      h('button', {textContent: 'Reset to default', on: {click: () => { EDGES = {...EDGE_DEFAULT}; renderBoard(); closeSheet(); edgesSheet(); }}}),
+      h('button', {textContent: 'Cancel', on: {click: async () => { EDGES = Object.assign({}, EDGE_DEFAULT, (await kvGet('edges')) || {}); renderBoard(); closeSheet(); }}})));
+  });
+  $('veil').classList.add('clear'); $('bSafe').classList.add('guide');
+}
 function startBreak(id){
   const b = IX.breaks[id]; if (!b) return;
   LIVE = {breakId: id, title: b.title, spotIds: (b.spotIds || []).slice(), prices: (b.prices || []).slice(), grid: b.grid || '', pricesAt: b.pricesAt || 'bottom', pricesPerRow: b.pricesPerRow || '', soldToEnd: true, sold: {}};
@@ -282,8 +309,14 @@ function boardOrder(){
   return open.concat(gone);
 }
 const tileEls = new Map();
+function applyEdges(){
+  const s = $('bSafe'), e = EDGES;
+  s.style.left = s.style.right = (innerWidth * e.side / 100) + 'px';
+  s.style.top = (innerHeight * e.top / 100) + 'px'; s.style.bottom = (innerHeight * e.bottom / 100) + 'px';
+}
 function renderBoard(animate){
-  const W = innerWidth, H = innerHeight, portrait = H > W;
+  applyEdges();
+  const W = $('bSafe').clientWidth || innerWidth, H = $('bSafe').clientHeight || innerHeight, portrait = H > W;
   if (!LIVE || !LIVE.spotIds.length){ location.hash = '#/'; return; }
   const ids = LIVE.spotIds, n = ids.length, sold = LIVE.sold || {};
   ensureImages(ids);
@@ -376,6 +409,7 @@ $('bCtl').addEventListener('mouseleave', hideCtlSoon);
 $('board').addEventListener('mousemove', e => { if (e.clientY < 14) showCtl(); });
 addEventListener('keydown', e => { if (route().page === 'board' && e.key === 'Escape') $('bCtl').classList.toggle('show'); });
 $('bReset').onclick = () => confirmSheet('Clear all SOLD stamps?', 'Every spot goes back to open, in your original order. Use this to run the same break again.', 'Clear all', () => { LIVE.sold = {}; saveLive(); renderBoard(true); });
+$('bEdges').onclick = edgesSheet;
 $('bSort').onclick = () => { LIVE.soldToEnd = LIVE.soldToEnd === false; saveLive(); renderBoard(true); };
 $('bEdit').onclick = () => openSheet(sh => {
   sh.append(h('h2', {textContent: 'This break only'}), h('p', {className: 'muted', textContent: 'Changes the board on this computer now. The saved break stays the same.'}));
